@@ -96,6 +96,8 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; display: fl
 .option-group .opt-btn { padding: 5px 10px; border: 1px solid #ddd; border-radius: 6px; cursor: pointer; font-size: 0.78em; background: #fff; transition: all 0.2s; }
 .option-group .opt-btn.active { background: #2ecc71; color: #fff; border-color: #2ecc71; }
 .mixed-input { display: flex; align-items: center; gap: 4px; margin-left: 10px; font-size: 0.82em; color: #555; }
+.game-count-input { margin-left: 0; margin-right: 4px; }
+.game-count-input select { padding: 4px 6px; border: 1px solid #ddd; border-radius: 4px; font-size: 0.9em; }
 .mixed-input input[type="number"] { width: 42px; padding: 4px 6px; border: 1px solid #ddd; border-radius: 4px; text-align: center; font-size: 0.9em; }
 
 .draw-top-members { display: flex; gap: 12px; margin-bottom: 12px; padding: 10px; background: #f9f9f9; border-radius: 8px; flex-wrap: wrap; position: sticky; top: 0; z-index: 50; }
@@ -230,6 +232,9 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; display: fl
 .print-stats table { width: 100%; border-collapse: collapse; font-size: 0.88em; }
 .print-stats table td, .print-stats table th { border: 1px solid #999; padding: 4px 10px; text-align: center; }
 .print-stats .name-cell { text-align: left; }
+/* 6게임 이상: 가로형 한 장에 2열(1~5 / 6~10)로 배치 */
+#print-area.print-wide { width: 1240px; }
+.print-games-grid { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(5, auto); grid-auto-flow: column; column-gap: 24px; }
 .print-footer { margin-top: 24px; font-size: 0.82em; color: #e67e22; line-height: 1.6; }
 
 /* Videos */
@@ -541,6 +546,10 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; display: fl
     <div class="draw-section" id="draw-section" style="display:none;">
       <div class="draw-toolbar no-print">
         <button class="btn btn-secondary btn-sm" onclick="resetDraw()">초기화</button>
+        <div class="mixed-input game-count-input">
+          <label>게임 수:</label>
+          <select id="game-count" onchange="changeGameCount()"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5" selected>5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option></select>
+        </div>
         <button class="btn btn-primary btn-sm" onclick="generateDraw()">대진 생성</button>
         <div class="option-group">
           <div class="opt-btn active" data-opt="pair" onclick="selectOption(this)">페어 우선</div>
@@ -689,6 +698,7 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; display: fl
 
           <p><strong style="color:#2ecc71;">STEP 3 - 대진 생성</strong></p>
           <ul style="margin:4px 0 10px 20px;">
+            <li><strong>게임 수</strong>를 1~10게임 중에서 선택합니다 (기본 5게임).</li>
             <li><strong>혼복 게임 수</strong>를 설정합니다 (0이면 여복/남복만 구성).</li>
             <li>알고리즘 옵션을 선택합니다:
               <ul style="margin:4px 0 4px 16px;">
@@ -792,7 +802,7 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; display: fl
           <ul style="margin:0 0 0 20px;">
             <li>모든 데이터는 <strong>Airtable 클라우드</strong>에 자동 저장됩니다. 누가 접속하든 동일한 데이터를 볼 수 있습니다.</li>
             <li>페이지를 열면 최신 데이터가 자동으로 로드됩니다.</li>
-            <li>2코트 기준 5게임으로 구성되며, 참가 인원에 따라 대기자가 배정됩니다.</li>
+            <li>2코트 기준으로 구성되며(게임 수 1~10 선택, 기본 5게임), 참가 인원에 따라 대기자가 배정됩니다.</li>
           </ul>
         </div>
       </div>
@@ -1291,13 +1301,41 @@ function confirmParticipants() {
 }
 
 // ===================== DRAW SECTION =====================
+const MIN_GAMES = 1, MAX_GAMES = 10, DEFAULT_GAMES = 5;
+
+function emptyGame() {
+  return { court1: [null,null,null,null], court2: [null,null,null,null], wait: [] };
+}
+
+function getSelectedGameCount() {
+  const v = parseInt(document.getElementById('game-count').value);
+  return Math.min(MAX_GAMES, Math.max(MIN_GAMES, v || DEFAULT_GAMES));
+}
+
+function setSelectedGameCount(n) {
+  document.getElementById('game-count').value = String(Math.min(MAX_GAMES, Math.max(MIN_GAMES, n || DEFAULT_GAMES)));
+}
+
 function initDraw() {
   drawGames = [];
   lockedSlots = new Set();
-  for (let i = 0; i < 5; i++) {
-    drawGames.push({ court1: [null,null,null,null], court2: [null,null,null,null], wait: [] });
-  }
+  const n = getSelectedGameCount();
+  for (let i = 0; i < n; i++) drawGames.push(emptyGame());
   renderDrawSection();
+}
+
+// 게임 수 변경: 기존 배치는 유지하고 뒤쪽 게임만 추가/삭제
+function changeGameCount() {
+  const n = getSelectedGameCount();
+  if (n < drawGames.length) {
+    drawGames = drawGames.slice(0, n);
+    for (const key of [...lockedSlots]) {
+      if (parseSlotKey(key)[0] >= n) lockedSlots.delete(key);
+    }
+  } else {
+    while (drawGames.length < n) drawGames.push(emptyGame());
+  }
+  renderDrawGames(); updateStats();
 }
 
 function renderDrawSection() {
@@ -1360,7 +1398,7 @@ function renderDrawGames() {
   const totalPlayers = selectedParticipants.length;
   const waitPerGame = Math.max(0, totalPlayers - 8);
 
-  for (let gi = 0; gi < 5; gi++) {
+  for (let gi = 0; gi < drawGames.length; gi++) {
     const g = drawGames[gi];
     const hasError = checkGameError(gi);
     html += `<div class="game-block ${hasError ? 'error' : ''}" id="game-block-${gi}">`;
@@ -1556,7 +1594,8 @@ function generateDraw() {
   const n = players.length;
   if (n < 4) { showToast('참가자가 부족합니다.'); return; }
 
-  const numGames = 5;
+  const numGames = getSelectedGameCount();
+  if (drawGames.length !== numGames) changeGameCount();
   const mixedCount = parseInt(document.getElementById('mixed-count').value) || 0;
 
   let histPairMatrix = {}, histOppMatrix = {};
@@ -1960,6 +1999,7 @@ function loadDraw(date) {
   selectedParticipants = [...data.participants];
   drawGames = JSON.parse(JSON.stringify(data.games));
   lockedSlots = new Set();
+  setSelectedGameCount(drawGames.length);
   document.getElementById('game-date').value = data.date;
 
   document.querySelectorAll('.sidebar-menu li').forEach(l => l.classList.remove('active'));
@@ -1998,8 +2038,10 @@ function exportPDF() {
 
   html += '<div class="print-body">';
 
-  // Left: games
+  // Left: games (6게임 이상이면 2열로 배치해 한 장에 수록)
+  const wide = drawGames.length > 5;
   html += '<div class="print-games"><h3 style="text-align:center;margin-bottom:14px;">&lt;게임 순서&gt;</h3>';
+  if (wide) html += '<div class="print-games-grid">';
   for (let gi = 0; gi < drawGames.length; gi++) {
     const g = drawGames[gi];
     html += `<div class="print-game"><h3>*${gi+1}게임*</h3><table>`;
@@ -2023,6 +2065,7 @@ function exportPDF() {
     html += `<div class="print-wait">대기자 : ${waiters || '-'}</div>`;
     html += '</div>';
   }
+  if (wide) html += '</div>';
   html += '</div>';
 
   // Right: game count
@@ -2041,13 +2084,14 @@ function exportPDF() {
 
   html += `<div class="print-footer">
     * 게임 전 몸풀기 10분 / 노에드 경기 / 5:5 상황시 무승부 마무리<br>
-    * 6게임은 현장에서 결정<br>
+    * ${drawGames.length + 1}게임은 현장에서 결정<br>
     * 당일 상황에 따라 변동될 수 있습니다!
   </div>`;
 
   html += '</div>';
 
   const printArea = document.getElementById('print-area');
+  printArea.classList.toggle('print-wide', wide);
   printArea.innerHTML = html;
   printArea.style.display = 'block';
 
@@ -2237,7 +2281,7 @@ function renderSavedDrawView(dateStr) {
   html += '</table></div></div>';
   html += `<div class="print-footer">
     * 게임 전 몸풀기 10분 / 노에드 경기 / 5:5 상황시 무승부 마무리<br>
-    * 6게임은 현장에서 결정<br>
+    * ${data.games.length + 1}게임은 현장에서 결정<br>
     * 당일 상황에 따라 변동될 수 있습니다!
   </div></div>`;
 
